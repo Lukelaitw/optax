@@ -64,6 +64,26 @@ class ClippingTest(absltest.TestCase):
       updates_step, _ = clipper.update(self.per_step_updates, None)
       test_utils.assert_trees_all_close(updates, updates_step)
 
+  def test_clip_by_block_rms_zero_block_jacobian(self):
+    clipper = _clipping.clip_by_block_rms(0.5)
+
+    def clip_vector(x):
+      updates, _ = clipper.update((x[:2], x[2:]), None)
+      return jnp.concatenate(updates)
+
+    # The zero block is locally unchanged. The other block is clipped to
+    # RMS 0.5, so its Jacobian is 0.5 * (I - x x^T / ||x||^2).
+    x = jnp.array([0.0, 0.0, 1.0, 1.0])
+    expected = np.eye(4)
+    expected[2:, 2:] = [[0.25, -0.25], [-0.25, 0.25]]
+    for compile_fn in (lambda f: f, jax.jit):
+      for derivative in (jax.jacfwd, jax.jacrev):
+        with self.subTest(
+            compiled=compile_fn is jax.jit, derivative=derivative
+        ):
+          actual = compile_fn(derivative(clip_vector))(x)
+          np.testing.assert_allclose(actual, expected, atol=1e-7)
+
   def test_clip_by_global_norm(self):
     updates = self.per_step_updates
     for i in range(1, STEPS + 1):

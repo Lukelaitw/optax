@@ -65,10 +65,13 @@ def clip_by_block_rms(
     del params
 
     def _clip_fn(u):
-      clip_denom = jnp.maximum(
-          1.0, jnp.sqrt(jnp.mean(numerics.abs_sq(u))) / threshold
-      )
-      return u / clip_denom
+      mean_square = jnp.mean(numerics.abs_sq(u))
+      # A zero block is locally unchanged for any positive threshold.
+      # Mask before sqrt to keep its derivative finite on this branch.
+      zero_block = (mean_square == 0) & jnp.greater(threshold, 0)
+      rms = jnp.sqrt(jnp.where(zero_block, 1.0, mean_square))
+      clip_denom = jnp.maximum(1.0, rms / threshold)
+      return u / jnp.where(zero_block, 1.0, clip_denom)
 
     updates = jax.tree.map(_clip_fn, updates)
     return updates, state
